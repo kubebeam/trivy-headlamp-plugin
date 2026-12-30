@@ -6,9 +6,8 @@ import {
   Table as HeadlampTable,
   Tabs as HeadlampTabs,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { KubeObject } from '@kinvolk/headlamp-plugin/lib/lib/k8s/cluster';
 import { Link } from '@mui/material';
-import { useState } from 'react';
+import { ReportListContent, useCombinedReportList } from '../common/ReportList';
 import { makeSeverityLabel } from '../common/SeverityLabel';
 import { TrivySettings, useLocalStorage } from '../common/webStorage';
 import { clustervulnerabilityreportClass, vulnerabilityreportClass } from '../model';
@@ -18,44 +17,37 @@ import ResourceView from './ResourceList';
 import { getImage } from './util';
 
 export function VulnerabilityList() {
-  const [vulnerabilityReportObjects, setVulnerabilityReportObjects] = useState<KubeObject>(null);
-  const [clusterVulnerabilityReportObjects, setClusterVulnerabilityReportObjects] =
-    useState<KubeObject[]>(null);
   const [selectedTab, setSelectedTab] = useLocalStorage<number>(TrivySettings.VulnerabilityTab, 0);
-
-  vulnerabilityreportClass.useApiList(setVulnerabilityReportObjects);
-  clustervulnerabilityreportClass.useApiList(setClusterVulnerabilityReportObjects);
-
-  if (!vulnerabilityReportObjects || !clusterVulnerabilityReportObjects) {
-    return <div></div>;
-  }
-
-  const vulnerabilityReports = clusterVulnerabilityReportObjects
-    .concat(vulnerabilityReportObjects)
-    .map((object: KubeObject) => object.jsonData);
+  const result = useCombinedReportList<VulnerabilityReport>(
+    vulnerabilityreportClass,
+    clustervulnerabilityreportClass
+  );
+  const vulnerabilityReports = result.reports;
 
   return (
     <>
       <h1>Vulnerabilities</h1>
-      <HeadlampTabs
-        defaultIndex={selectedTab}
-        onTabChanged={tabIndex => setSelectedTab(tabIndex)}
-        tabs={[
-          {
-            label: 'CVE',
-            component: <CVEListView vulnerabilityReports={vulnerabilityReports} />,
-          },
-          {
-            label: 'Resources',
-            component: <ResourceView vulnerabilityReports={vulnerabilityReports} />,
-          },
-          {
-            label: 'Images',
-            component: <ImageListView vulnerabilityReports={vulnerabilityReports} />,
-          },
-        ]}
-        ariaLabel="Navigation Tabs"
-      />
+      <ReportListContent result={result}>
+        <HeadlampTabs
+          defaultIndex={selectedTab}
+          onTabChanged={tabIndex => setSelectedTab(tabIndex)}
+          tabs={[
+            {
+              label: 'CVE',
+              component: <CVEListView vulnerabilityReports={vulnerabilityReports} />,
+            },
+            {
+              label: 'Resources',
+              component: <ResourceView vulnerabilityReports={vulnerabilityReports} />,
+            },
+            {
+              label: 'Images',
+              component: <ImageListView vulnerabilityReports={vulnerabilityReports} />,
+            },
+          ]}
+          ariaLabel="Navigation Tabs"
+        />
+      </ReportListContent>
     </>
   );
 }
