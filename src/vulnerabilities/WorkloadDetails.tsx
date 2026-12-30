@@ -1,19 +1,14 @@
 /* 
   Show vulnerability scan results for a workload. 
 */
-import {
-  NameValueTable,
-  SectionBox,
-  Table as HeadlampTable,
-} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { Link } from '@mui/material';
+import { NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
-import { makeSeverityLabel } from '../common/SeverityLabel';
 import { getURLSegments } from '../common/url';
 import { clustervulnerabilityreportClass, vulnerabilityreportClass } from '../model';
 import { VulnerabilityReport } from '../types/VulnerabilityReport';
 import { getCVESummary } from './CVESummary';
 import { getImage } from './util';
+import { VulnerabilityResults } from './VulnerabilityResults';
 
 export function VulnerabilityReportDetails() {
   const [name, namespace] = getURLSegments(-1, -2);
@@ -68,74 +63,9 @@ export function VulnerabilityReportDetails() {
           ]}
         />
       </SectionBox>
-      <Results vulnerabilityReport={vulnerabilityReport} />
+      <SectionBox title="Results">
+        <VulnerabilityResults findings={vulnerabilityReport.report.vulnerabilities} />
+      </SectionBox>
     </>
-  );
-}
-
-function Results(props: Readonly<{ vulnerabilityReport: VulnerabilityReport }>) {
-  const { vulnerabilityReport } = props;
-  const results = vulnerabilityReport.report.vulnerabilities;
-
-  if (results) {
-    results.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  }
-
-  return (
-    <SectionBox title="Results">
-      <HeadlampTable
-        data={results}
-        columns={[
-          {
-            header: 'Severity',
-            accessorKey: 'severity',
-            Cell: ({ cell }: any) => makeSeverityLabel(cell.getValue()),
-            gridTemplate: 'min-content',
-          },
-          {
-            header: 'CVE',
-            accessorKey: 'vulnerabilityID',
-            Cell: ({ cell, row }: any) => (
-              <Link target="_blank" href={row.original.primaryLink}>
-                {cell.getValue()}
-              </Link>
-            ),
-            gridTemplate: 'auto',
-          },
-          {
-            header: 'Artifact',
-            accessorKey: 'resource',
-            gridTemplate: 'auto',
-          },
-          {
-            header: 'Version',
-            accessorKey: 'installedVersion',
-            gridTemplate: 'min-content',
-          },
-          {
-            header: 'Score',
-            accessorKey: 'score',
-            gridTemplate: 'min-content',
-          },
-          {
-            header: 'Fix in version',
-            accessorKey: 'fixedVersion',
-            gridTemplate: 'auto',
-          },
-          {
-            header: 'Description',
-            accessorKey: 'title',
-          },
-        ]}
-        initialState={{
-          sorting: [
-            {
-              id: 'Score',
-              desc: true,
-            },
-          ],
-        }}
-      />
-    </SectionBox>
   );
 }
