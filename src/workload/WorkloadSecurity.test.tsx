@@ -1,19 +1,31 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { isValidElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerWorkloadSecurity } from './WorkloadSecurity';
 
-const { register, vulnerabilities, audits, replicaSets, jobs, cronJobs } = vi.hoisted(() => ({
+const {
+  register,
+  vulnerabilities,
+  audits,
+  replicaSets,
+  jobs,
+  cronJobs,
+  getAuthorization,
+  clusterRequest,
+} = vi.hoisted(() => ({
   register: vi.fn(),
   vulnerabilities: vi.fn(),
   audits: vi.fn(),
   replicaSets: vi.fn(),
   jobs: vi.fn(),
   cronJobs: vi.fn(),
+  getAuthorization: vi.fn(),
+  clusterRequest: vi.fn(),
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
+  ApiProxy: { clusterRequest },
   DefaultDetailsViewSection: { MAIN_HEADER: 'MAIN_HEADER', METADATA: 'METADATA' },
   registerDetailsViewSectionsProcessor: register,
   K8s: {
@@ -25,7 +37,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   },
 }));
 vi.mock('../model', () => ({
-  vulnerabilityreportClass: { useList: vulnerabilities },
+  vulnerabilityreportClass: { useList: vulnerabilities, getAuthorization },
   configauditreportClass: { useList: audits },
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
@@ -476,6 +488,77 @@ describe('Trivy workload details section', () => {
     expect(
       screen.getByRole('button', { name: 'Image vulnerabilities: 1 critical', hidden: true })
     ).toBeTruthy();
+  });
+
+  it.each([true, false])('gates rescan for a tag-only report when allowed is %s', async allowed => {
+    getAuthorization.mockResolvedValue({ status: { allowed } });
+    const tagOnly = report('app', '2', [], owner, null);
+    vulnerabilities.mockReturnValue(
+      result([
+        {
+          ...tagOnly,
+          apiVersion: 'aquasecurity.github.io/v1alpha1',
+          kind: 'VulnerabilityReport',
+          metadata: { ...tagOnly.metadata, uid: 'report-uid', resourceVersion: '17' },
+        },
+      ])
+    );
+    renderWorkload();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Image vulnerabilities: Image unverified' })
+    );
+    expect(screen.getByText('Running image unverified', { selector: 'p' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Re-scan report' })).toHaveProperty('disabled', true);
+    if (!allowed) await screen.findByText('You need patch permission on this report.');
+    else
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Re-scan report' })).toHaveProperty(
+          'disabled',
+          false
+        )
+      );
+    expect(getAuthorization).toHaveBeenCalledWith(
+      'patch',
+      expect.objectContaining({
+        namespace,
+        name: tagOnly.metadata.name,
+      }),
+      cluster
+    );
+    const button = screen.getByRole('button', { name: 'Re-scan report' });
+    expect(button).toHaveProperty('disabled', !allowed);
+    if (!allowed) {
+      fireEvent.click(button);
+      expect(clusterRequest).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refreshes the selected report after a conflict and keeps the container actionable', async () => {
+    getAuthorization.mockResolvedValue({ status: { allowed: true } });
+    const resource = workload('Pod', [app]);
+    resource.jsonData.metadata.uid = 'refresh-test-pod';
+    const source = report('app', '2', [], { ...owner, uid: 'refresh-test-pod' });
+    const original = {
+      ...source,
+      apiVersion: 'aquasecurity.github.io/v1alpha1',
+      kind: 'VulnerabilityReport',
+      metadata: { ...source.metadata, uid: 'refresh-report-uid', resourceVersion: '17' },
+    };
+    const current = { ...original, metadata: { ...original.metadata, resourceVersion: '18' } };
+    clusterRequest.mockRejectedValueOnce({ status: 409 }).mockResolvedValue(current);
+    vulnerabilities.mockReturnValue(result([original]));
+    renderWorkload(resource);
+    fireEvent.click(screen.getByRole('button', { name: 'Image vulnerabilities: 0 findings' }));
+    const rescan = await screen.findByRole('button', { name: 'Re-scan report' });
+    await waitFor(() => expect(rescan).toHaveProperty('disabled', false));
+    fireEvent.click(rescan);
+    await screen.findByText('This report changed. Refresh before requesting a rescan.');
+    expect(rescan).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh report' }));
+    await waitFor(() => expect(rescan).toHaveProperty('disabled', false));
+    expect(
+      clusterRequest.mock.calls.filter(([, request]) => request.method === 'PATCH')
+    ).toHaveLength(1);
   });
 
   it('counts only verified Pod image findings when another container has a tag-only report', () => {

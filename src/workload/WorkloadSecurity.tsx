@@ -19,6 +19,13 @@ import {
 import { Fragment, isValidElement, useId, useState } from 'react';
 import { makeSeverityLabel } from '../common/SeverityLabel';
 import type { ConfigAuditReportReportChecks } from '../types/ConfigAuditReportReportChecks';
+import {
+  isRescanPending,
+  reportContainer,
+  reportLocation,
+  updatedReport,
+} from '../vulnerabilities/reportRescan';
+import { ReportRescanAction, ReportRescanStatus } from '../vulnerabilities/ReportRescanAction';
 import { VulnerabilityResults } from '../vulnerabilities/VulnerabilityResults';
 import type { Deployment, Job, ReportOwner, Workload } from './reportMatching';
 import {
@@ -472,6 +479,14 @@ function ContainerFindings({ data, selected }: { data: ReportData; selected: Con
         scanned.digest ? `@${scanned.digest}` : ''
       }`
     : container.image;
+  const location = report && reportLocation(data.cluster, report);
+  const operation = data.rescans.find(entry =>
+    location
+      ? entry.location.key === location.key &&
+        (entry.original.metadata.uid === report.metadata.uid ||
+          updatedReport(entry)?.metadata.uid === report.metadata.uid)
+      : reportContainer(entry.original) === container.name
+  );
   return (
     <>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
@@ -493,8 +508,18 @@ function ContainerFindings({ data, selected }: { data: ReportData; selected: Con
               {containerStatus(selected, data.vulnerabilityIssue)}
             </Typography>
           </Stack>
+          {report && <ReportRescanAction cluster={data.cluster} report={report} />}
         </Stack>
       </Paper>
+      {operation && (
+        <ReportRescanStatus
+          operation={operation}
+          showingPreviousFindings={
+            isRescanPending(operation) && report?.metadata.uid === operation.original.metadata.uid
+          }
+          matchedCurrentImage={imageMatch === 'matched'}
+        />
+      )}
       {imageMatch === 'tag-only' && (
         <Alert severity="info">
           Tag-only report findings are shown for reference and excluded from the badge count.

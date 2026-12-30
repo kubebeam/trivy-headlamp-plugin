@@ -3,6 +3,12 @@ import type { KubeObjectClass } from '@kinvolk/headlamp-plugin/lib/lib/k8s/clust
 import { configauditreportClass, vulnerabilityreportClass } from '../model';
 import type { ConfigAuditReport } from '../types/ConfigAuditReport';
 import type { VulnerabilityReport } from '../types/VulnerabilityReport';
+import {
+  isRescanPending,
+  refreshedReport,
+  reportOwner,
+  useReportRescans,
+} from '../vulnerabilities/reportRescan';
 import type { CronJob, Deployment, Job, ReportOwner, Workload } from './reportMatching';
 import {
   containerFindings,
@@ -86,14 +92,39 @@ export function useWorkloadReports(
   const options = { cluster, namespace, labelSelector: reportSelector(owner) };
   const vulnerabilities = vulnerabilityreportClass.useList(options);
   const audits = configauditreportClass.useList(options);
+  const operations = useReportRescans();
   const vulnerabilityIssue = listIssue(vulnerabilities, cluster, 'vulnerability reports');
   const configIssue = listIssue(audits, cluster, 'configuration audit reports');
 
-  const vulnerabilityReports = reportsForOwner<VulnerabilityReport>(
-    (vulnerabilityIssue ? [] : vulnerabilities.items ?? []).map(item => item.jsonData),
-    owner,
-    namespace
-  );
+  const listedReports: VulnerabilityReport[] = (
+    vulnerabilityIssue ? [] : vulnerabilities.items ?? []
+  ).map(item => item.jsonData);
+  const observedNames = new Set(listedReports.map(report => report.metadata.name));
+  const vulnerabilityReports = reportsForOwner(listedReports, owner, namespace);
+  const rescans = vulnerabilityIssue
+    ? []
+    : [...operations.values()].filter(operation => {
+        const source = reportOwner(operation.original);
+        return (
+          operation.location.cluster === cluster &&
+          operation.location.namespace === namespace &&
+          source?.uid === owner.uid &&
+          source.kind === owner.kind
+        );
+      });
+  const reportsByName = new Map(vulnerabilityReports.map(report => [report.metadata.name, report]));
+  for (const operation of rescans) {
+    const { name } = operation.location;
+    const listed = reportsByName.get(name);
+    // A same-name report for another owner supersedes our previous snapshot.
+    if (!listed && observedNames.has(name)) continue;
+    const report = refreshedReport(
+      listed ?? (isRescanPending(operation) ? operation.original : undefined),
+      operation
+    );
+    if (report) reportsByName.set(name, report);
+    else reportsByName.delete(name);
+  }
   const configReports = reportsForOwner<ConfigAuditReport>(
     (configIssue ? [] : audits.items ?? []).map(item => item.jsonData),
     owner,
@@ -109,9 +140,11 @@ export function useWorkloadReports(
   return {
     containers: containerFindings(
       workloadContainers(workload),
-      vulnerabilityReports,
+      [...reportsByName.values()],
       workload.kind === 'Pod'
     ),
+    cluster,
+    rescans,
     vulnerabilityIssue,
     configIssue,
     lastConfigReport,
