@@ -3,8 +3,9 @@ import { EmptyContent, Loader } from '@kinvolk/headlamp-plugin/lib/CommonCompone
 import type { KubeObjectClass } from '@kinvolk/headlamp-plugin/lib/lib/k8s/cluster';
 import { Alert, Stack } from '@mui/material';
 import type { ReactNode } from 'react';
+import { useMemo } from 'react';
 
-type ListError = { status?: number };
+type ListError = { status?: number; cluster?: string; namespace?: string };
 type ListResult = Pick<
   ReturnType<KubeObjectClass['useList']>,
   'items' | 'errors' | 'isLoading' | 'isFetching'
@@ -23,15 +24,37 @@ export function useReportList<Report>(
   // Headlamp keeps a separate list per allowed namespace and skips namespaced
   // requests when the configured namespace restriction resolves to no matches.
   const { items, errors, clusterResults, isLoading, isFetching } = reportClass.useList({ cluster });
+  const reports = useMemo(() => {
+    const denied = (errors ?? []).filter(
+      error =>
+        (!error.cluster || !cluster || error.cluster === cluster) &&
+        (error.status === 401 || error.status === 403)
+    );
+    // A failed refetch can return cached items alongside its error.
+    if (
+      denied.some(error => error.status === 401 || scope === 'cluster-scoped' || !error.namespace)
+    ) {
+      return [];
+    }
+    const deniedNamespaces = new Set(denied.map(error => error.namespace));
+    return (items ?? [])
+      .filter(
+        object =>
+          deniedNamespaces.size === 0 || !deniedNamespaces.has(object.jsonData.metadata?.namespace)
+      )
+      .map(object => object.jsonData as Report);
+  }, [items, errors, cluster, scope]);
   const availableLists = Object.values(clusterResults ?? {});
   const messages = Array.from(new Set((errors ?? []).map(error => reportListError(error, scope))));
-  // A cluster result requires at least one successful report response.
-  const hasResults = availableLists.length > 0;
+  const permissionDenied = errors?.some(error => error.status === 401 || error.status === 403);
+  const hasResults = reports.length > 0 || (availableLists.length > 0 && !permissionDenied);
 
   return {
-    reports: (items ?? []).map(object => object.jsonData as Report),
+    reports,
     hasResults,
-    loading: hasResults ? availableLists.some(list => list.isLoading) : isLoading || isFetching,
+    loading:
+      availableLists.some(list => list.isLoading) ||
+      (!availableLists.length && (isLoading || isFetching)),
     errors: messages,
   };
 }
@@ -52,6 +75,7 @@ export function useCombinedReportList<Report>(
 }
 
 function reportListError(error: ListError, scope: 'namespaced' | 'cluster-scoped') {
+  if (error.status === 401) return 'Sign in again to load Trivy reports.';
   if (error.status === 403) {
     if (scope === 'namespaced') {
       return 'Access denied when listing namespaced reports. If your access is limited to specific namespaces, set Allowed namespaces in the Headlamp cluster settings.';

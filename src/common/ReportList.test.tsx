@@ -38,7 +38,7 @@ function makeReportSource(refresh: () => void) {
       setResult({
         items: names.map(name => ({ jsonData: { name } } as KubeObject)),
         clusterResults: { 'wl-calico': { isLoading: namespacePending } },
-        errors: errors.map(listError),
+        errors: errors.map(status => Object.assign(listError(status), { namespace: 'denied' })),
         isFetching: namespacePending,
       });
     },
@@ -177,6 +177,36 @@ describe('single Trivy report lists', () => {
     source.succeed(['team-a-report'], [403, 403]);
     expect(screen.getByText('team-a-report')).toBeTruthy();
     expect(screen.getByRole('alert').textContent.match(/Access denied/g)).toHaveLength(1);
+  });
+
+  it('removes cached cluster-scoped results when access is revoked', () => {
+    const { namespaced, cluster } = renderReports();
+    namespaced.succeed(['team-a-report']);
+    cluster.succeed(['cluster-report']);
+    expect(screen.getByText('cluster-report')).toBeTruthy();
+    cluster.setResult({
+      items: [{ jsonData: { name: 'cluster-report' } } as KubeObject],
+      errors: [listError(403)],
+      clusterResults: { 'wl-calico': { isLoading: false } },
+      isFetching: false,
+    });
+    expect(screen.queryByText('cluster-report')).toBeNull();
+    expect(screen.getByText('team-a-report')).toBeTruthy();
+  });
+
+  it.each([401, 403])('removes all cached namespaced results after an unscoped %s', status => {
+    const { namespaced } = renderReports('namespaced');
+    namespaced.succeed(['team-a-report']);
+    namespaced.setResult({
+      items: [
+        { jsonData: { name: 'team-a-report', metadata: { namespace: 'team-a' } } } as KubeObject,
+      ],
+      errors: [listError(status)],
+      clusterResults: { 'wl-calico': { isLoading: false } },
+      isFetching: false,
+    });
+    expect(screen.queryByText('team-a-report')).toBeNull();
+    expect(screen.getByRole('alert').textContent).not.toContain('requests that succeeded');
   });
 
   it('uses the active cluster and leaves namespace selection to Headlamp', () => {

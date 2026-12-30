@@ -1,110 +1,71 @@
-/* 
-  Show container image scans. This view is part of the main Vulnerabilities page.  
-*/
 import {
   DateLabel,
-  Link as HeadlampLink,
   SectionBox,
   Table as HeadlampTable,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { Box, Stack, Tooltip } from '@mui/material';
-import { RoutingPath } from '../index';
-import { VulnerabilityReport } from '../types/VulnerabilityReport';
-import { VulnerabilityReportReportVulnerabilities } from '../types/VulnerabilityReportReportVulnerabilities';
+import { Box, Stack } from '@mui/material';
+import type { aggregateImages } from './findings';
+import { ReportLink, SBOMLink, SeverityBoxes } from './ResourceList';
 
-interface ImageScan {
-  metadata: {
-    name?: string;
-    namespace?: string;
-    creationTimestamp?: string | undefined;
-  };
-  artifact: string;
-  workloads: VulnerabilityReport[];
-}
+type ImageRow = ReturnType<typeof aggregateImages>[number];
 
-export default function ImageListView(props: { vulnerabilityReports: VulnerabilityReport[] }) {
-  const { vulnerabilityReports } = props;
-  if (!vulnerabilityReports) {
-    return <></>;
-  }
-
-  const imageScans = getImageScans(vulnerabilityReports);
+export default function ImageListView({ images }: { images: ImageRow[] }) {
   return (
     <>
-      <h5>{imageScans.length} image scans</h5>
+      <h5>{images.length} image scans</h5>
       <SectionBox>
         <HeadlampTable
-          data={imageScans}
+          data={images}
           columns={[
-            {
-              header: 'Image',
-              accessorKey: 'artifact',
-            },
+            { header: 'Image', accessorKey: 'image' },
             {
               header: 'Workloads',
-              accessorFn: (imageScan: ImageScan) => {
+              accessorFn: ({ reports }: ImageRow) => (
+                <Stack spacing={1}>
+                  {reports.map(scan => (
+                    <Box key={JSON.stringify([scan.namespace, scan.reportName])}>
+                      <ReportLink scan={scan} />
+                    </Box>
+                  ))}
+                </Stack>
+              ),
+            },
+            {
+              header: 'Namespaces',
+              accessorFn: ({ namespaces }: ImageRow) => (
+                <Stack spacing={1}>
+                  {namespaces.map(namespace => (
+                    <Box key={namespace}>{namespace}</Box>
+                  ))}
+                </Stack>
+              ),
+              gridTemplate: 'max-content',
+            },
+            {
+              header: 'Last scan',
+              accessorFn: (row: ImageRow) => <DateLabel date={row.lastScan} />,
+              gridTemplate: 'max-content',
+            },
+            {
+              header: 'Vulnerabilities',
+              accessorFn: (row: ImageRow) => <SeverityBoxes idsBySeverity={row.idsBySeverity} />,
+            },
+            {
+              header: 'SBOM',
+              Cell: ({ row }) => {
+                const reports = row.original.reports.filter(scan => scan.sbomName);
+                if (reports.length <= 1) return reports[0] ? <SBOMLink scan={reports[0]} /> : null;
                 return (
                   <Stack spacing={1}>
-                    {imageScan.workloads.map((workload, indx) => (
-                      <Box key={indx}>
-                        <HeadlampLink
-                          routeName={RoutingPath.TrivyVulnerabilityReportDetails}
-                          params={{
-                            name: workload.metadata.name,
-                            namespace: workload.metadata.namespace ?? '-',
-                          }}
-                        >
-                          {workload.metadata.name}
-                        </HeadlampLink>
+                    {reports.map(scan => (
+                      <Box key={JSON.stringify([scan.namespace, scan.reportName])}>
+                        {scan.namespace ? `${scan.namespace} / ` : ''}
+                        {scan.reportName} <SBOMLink scan={scan} />
                       </Box>
                     ))}
                   </Stack>
                 );
               },
-            },
-            {
-              header: 'Namespaces',
-              accessorFn: (imageScan: ImageScan) => {
-                const namespaces = [
-                  ...new Set(imageScan.workloads.map(workload => workload.metadata.namespace)),
-                ];
-
-                return (
-                  <Stack spacing={1}>
-                    {Array.from(namespaces).map((namespace, indx) => (
-                      <Box key={indx}>{namespace}</Box>
-                    ))}
-                  </Stack>
-                );
-              },
-              gridTemplate: 'max-content',
-            },
-            {
-              header: 'Last scan',
-              accessorFn: (imageScan: ImageScan) => (
-                <DateLabel date={imageScan.metadata.creationTimestamp ?? ''} />
-              ),
-              gridTemplate: 'max-content',
-            },
-            {
-              header: 'Vulnerabilities',
-              accessorFn: (imageScan: ImageScan) => resultStack(imageScan),
-            },
-            {
-              header: 'SBOM',
-              Cell: ({ row }: any) => (
-                <HeadlampLink
-                  routeName={RoutingPath.SbomReportDetail}
-                  params={{
-                    name: row.original.metadata.namespace
-                      ? row.original.metadata.name
-                      : row.original.metadata.labels['trivy-operator.resource.name'],
-                    namespace: row.original.metadata.namespace ?? '-',
-                  }}
-                >
-                  SBOM
-                </HeadlampLink>
-              ),
               gridTemplate: 'min-content',
             },
           ]}
@@ -112,89 +73,4 @@ export default function ImageListView(props: { vulnerabilityReports: Vulnerabili
       </SectionBox>
     </>
   );
-}
-
-function getImageScans(vulnerabilityReports: VulnerabilityReport[]): ImageScan[] {
-  const imageScans = new Map<string, ImageScan>();
-
-  vulnerabilityReports.map((report: VulnerabilityReport) => {
-    const artifact = `${report.report.artifact.repository}:${report.report.artifact.tag}`;
-    const imageScan = imageScans.get(artifact);
-
-    if (imageScan) {
-      imageScan.workloads.push(report);
-    } else {
-      imageScans.set(artifact, {
-        metadata: report.metadata,
-        artifact: artifact,
-        workloads: [report],
-      });
-    }
-  });
-
-  return Array.from(imageScans.values());
-}
-
-function resultStack(imageScan: ImageScan) {
-  const vulnerabilitiesMap = new Map<string, VulnerabilityReportReportVulnerabilities>();
-  for (const v of imageScan.workloads.flatMap(r => r.report.vulnerabilities)) {
-    vulnerabilitiesMap.set(v.vulnerabilityID, v);
-  }
-  const vulnerabilities = Array.from(vulnerabilitiesMap.values());
-
-  function box(color: string, severity: string) {
-    return (
-      <Box
-        sx={{
-          borderLeft: 2,
-          borderTop: 1,
-          borderRight: 1,
-          borderBottom: 1,
-          borderColor: `gray gray gray ${color}`,
-          textAlign: 'center',
-          width: 25,
-        }}
-      >
-        <Tooltip title={cveList(vulnerabilities, severity)}>
-          <Box>
-            {
-              vulnerabilities.filter(v => v.severity.toLowerCase() === severity.toLowerCase())
-                .length
-            }
-          </Box>
-        </Tooltip>
-      </Box>
-    );
-  }
-
-  return (
-    <Stack direction="row" spacing={1}>
-      {box('purple', 'Critical')}
-      {box('red', 'High')}
-      {box('orange', 'Medium')}
-      {box('yellow', 'Low')}
-    </Stack>
-  );
-}
-
-function cveList(vulnerabilities: VulnerabilityReportReportVulnerabilities[], severity: string) {
-  const cves = vulnerabilities
-    .filter(v => v.severity.toLowerCase() === severity.toLowerCase())
-    .map(v => v.vulnerabilityID);
-
-  if (cves.length > 0) {
-    return (
-      <>
-        <div style={{ fontSize: 'smaller' }}>{severity}</div>
-        <br />
-        <div style={{ whiteSpace: 'normal', textAlign: 'left', fontSize: 'small' }}>
-          <Stack spacing={1}>
-            {cves.map(cve => (
-              <div key={cve}>{cve} </div>
-            ))}
-          </Stack>
-        </div>
-      </>
-    );
-  }
 }
