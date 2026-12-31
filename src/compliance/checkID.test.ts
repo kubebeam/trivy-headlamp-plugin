@@ -6,6 +6,7 @@ describe('normalizeCheckID', () => {
     ['AVD-KSV-0014', 'KSV014'],
     ['AVD-KSV-0014', 'KSV-0014'],
     ['AVD-KCV-0048', 'KCV0048'],
+    ['avd-ksv-0014', 'AVD-KSV-0014'],
   ])('matches %s with %s', (a, b) => {
     expect(normalizeCheckID(a)).toBe(normalizeCheckID(b));
   });
