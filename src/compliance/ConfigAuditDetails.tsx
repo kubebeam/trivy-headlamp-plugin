@@ -6,7 +6,7 @@ import {
 import { KubeObject } from '@kinvolk/headlamp-plugin/lib/lib/k8s/cluster';
 import { useState } from 'react';
 import { getURLSegments } from '../common/url';
-import { configauditreportClass } from '../model';
+import { clusterconfigauditreportClass, configauditreportClass } from '../model';
 import { ConfigAuditReport } from '../types/ConfigAuditReport';
 import { ConfigAuditReportReportChecks } from '../types/ConfigAuditReportReportChecks';
 
@@ -15,7 +15,8 @@ export function ConfigAuditReportDetails() {
 
   const [configAuditReportObject, setConfigAuditReportObject] = useState<KubeObject>(null);
 
-  configauditreportClass.useApiGet(setConfigAuditReportObject, name, namespace);
+  if (namespace === '-') clusterconfigauditreportClass.useApiGet(setConfigAuditReportObject, name);
+  else configauditreportClass.useApiGet(setConfigAuditReportObject, name, namespace);
 
   if (!configAuditReportObject) {
     return <div></div>;
