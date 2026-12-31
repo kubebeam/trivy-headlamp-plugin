@@ -7,26 +7,68 @@ import {
   SectionBox,
   Table,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { ReportListContent, useReportList } from '../common/ReportList';
+import { ReportListContent, useCombinedReportList } from '../common/ReportList';
 import { getURLSegments } from '../common/url';
 import { RoutingPath } from '../index';
-import { configauditreportClass } from '../model';
+import {
+  clusterconfigauditreportClass,
+  clusterinfraassessmentreportClass,
+  clusterrbacassessmentreportClass,
+  configauditreportClass,
+  infraassessmentreportClass,
+  rbacassessmentreportClass,
+} from '../model';
 import { ConfigAuditReport } from '../types/ConfigAuditReport';
 import { ConfigAuditReportReportChecks } from '../types/ConfigAuditReportReportChecks';
+import { InfraAssessmentReport } from '../types/InfraAssessmentReport';
+import { RbacAssessmentReport } from '../types/RbacAssessmentReport';
 import { normalizeCheckID } from './checkID';
+import { getRBACResource } from './RbacAssessmentList';
+
+type Report = ConfigAuditReport | RbacAssessmentReport | InfraAssessmentReport;
+type FailedResource = { report: Report; routeName: string };
 
 export function ControlResults() {
   const [controlID] = getURLSegments(-1);
 
-  const result = useReportList<ConfigAuditReport>(configauditreportClass, 'namespaced');
+  // A check can be reported by any of these, depending on the resource it is about.
+  const sources = [
+    {
+      routeName: RoutingPath.ConfigAuditReportDetail,
+      result: useCombinedReportList<Report>(configauditreportClass, clusterconfigauditreportClass),
+    },
+    {
+      routeName: RoutingPath.RbacAssessmentReportDetail,
+      result: useCombinedReportList<Report>(
+        rbacassessmentreportClass,
+        clusterrbacassessmentreportClass
+      ),
+    },
+    {
+      routeName: RoutingPath.InfraAssessmentReportDetail,
+      result: useCombinedReportList<Report>(
+        infraassessmentreportClass,
+        clusterinfraassessmentreportClass
+      ),
+    },
+  ];
+  const results = sources.map(source => source.result);
+  const result = {
+    reports: results.flatMap(r => r.reports),
+    hasResults: results.some(r => r.hasResults),
+    loading: results.some(r => r.loading),
+    errors: Array.from(new Set(results.flatMap(r => r.errors))),
+  };
 
   const wantedID = normalizeCheckID(controlID);
   const matchesControl = (check: ConfigAuditReportReportChecks) =>
     normalizeCheckID(check.checkID) === wantedID;
 
   // Reports can include passed checks, depending on the operator configuration.
-  const resourceList = result.reports.filter(r =>
-    r.report.checks?.some(check => matchesControl(check) && !check.success)
+  const failedResources: FailedResource[] = sources.flatMap(({ routeName, result }) =>
+    result.reports
+      .filter(r => r.report.checks?.some(check => matchesControl(check) && !check.success))
+      .map(report => ({ report, routeName }))
   );
   // Any report with this check can describe it, also when no resource fails it.
   const firstCheck = result.reports.flatMap(r => r.report.checks ?? []).find(matchesControl);
@@ -62,19 +104,19 @@ export function ControlResults() {
       <ReportListContent result={result}>
         <SectionBox title="Failed Resources">
           <Table
-            data={resourceList}
+            data={failedResources}
             columns={[
               {
                 header: 'Name',
-                accessorFn: (report: ConfigAuditReport) =>
-                  report.metadata.labels['trivy-operator.resource.name'],
+                accessorFn: ({ report }: FailedResource) =>
+                  getRBACResource(report as RbacAssessmentReport) ?? report.metadata.name,
                 Cell: ({ cell, row }: any) => {
                   return (
                     <HeadlampLink
-                      routeName={RoutingPath.ConfigAuditReportDetail}
+                      routeName={row.original.routeName}
                       params={{
-                        name: row.original.metadata.name,
-                        namespace: row.original.metadata.namespace,
+                        name: row.original.report.metadata.name,
+                        namespace: row.original.report.metadata.namespace ?? '-',
                       }}
                     >
                       {cell.getValue()}
@@ -84,12 +126,12 @@ export function ControlResults() {
               },
               {
                 header: 'Kind',
-                accessorFn: (report: ConfigAuditReport) =>
+                accessorFn: ({ report }: FailedResource) =>
                   report.metadata.labels['trivy-operator.resource.kind'],
               },
               {
                 header: 'Namespace',
-                accessorKey: 'metadata.namespace',
+                accessorFn: ({ report }: FailedResource) => report.metadata.namespace,
               },
             ]}
           />

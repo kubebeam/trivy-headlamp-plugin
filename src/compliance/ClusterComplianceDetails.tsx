@@ -5,7 +5,7 @@ import {
   Table as HeadlampTable,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { KubeObject } from '@kinvolk/headlamp-plugin/lib/lib/k8s/cluster';
-import { FormControlLabel, Switch } from '@mui/material';
+import { Alert, FormControlLabel, Switch } from '@mui/material';
 import { useState } from 'react';
 import { getURLSegments } from '../common/url';
 import { TrivySettings, useLocalStorage } from '../common/webStorage';
@@ -13,6 +13,7 @@ import { RoutingPath } from '../index';
 import { clustercompliancereportClass } from '../model';
 import { ClusterComplianceReport } from '../types/ClusterComplianceReport';
 import { ClusterComplianceReportSpecComplianceControls } from '../types/ClusterComplianceReportSpecComplianceControls';
+import { getControlFailures } from './controlFailures';
 
 export function ClusterComplianceDetails() {
   const [name] = getURLSegments(-1);
@@ -67,12 +68,18 @@ function Results(props: Readonly<{ clusterComplianceReport: ClusterComplianceRep
     TrivySettings.FailedControls,
     true
   );
-  const controls = isFailedControlSwitchChecked
-    ? getControlsWithFindings(clusterComplianceReport)
-    : clusterComplianceReport.spec?.compliance.controls;
+  const failures = getControlFailures(clusterComplianceReport.status);
+  const allControls = clusterComplianceReport.spec?.compliance.controls;
+  const controls =
+    isFailedControlSwitchChecked && failures
+      ? allControls?.filter(control => failures.get(control.id) > 0)
+      : allControls;
 
   return (
     <>
+      {!failures && (
+        <Alert severity="info">Trivy has not calculated the results of this report yet.</Alert>
+      )}
       <FormControlLabel
         checked={isFailedControlSwitchChecked}
         control={<Switch color="primary" />}
@@ -131,29 +138,12 @@ function Results(props: Readonly<{ clusterComplianceReport: ClusterComplianceRep
             },
             {
               header: 'Failures',
-              accessorFn: (control: ClusterComplianceReportSpecComplianceControls) => {
-                const check = clusterComplianceReport.status?.summaryReport?.controlCheck?.find(
-                  check => check.id === control.id
-                );
-                return check ? check.totalFail : 0;
-              },
+              accessorFn: (control: ClusterComplianceReportSpecComplianceControls) =>
+                failures?.get(control.id) ?? '-',
             },
           ]}
         />
       </SectionBox>
     </>
   );
-}
-
-function getControlsWithFindings(
-  clusterComplianceReport: ClusterComplianceReport
-): ClusterComplianceReportSpecComplianceControls[] | undefined {
-  return clusterComplianceReport.spec?.compliance.controls.filter(control => {
-    if (clusterComplianceReport.status?.summaryReport?.controlCheck) {
-      return clusterComplianceReport.status?.summaryReport?.controlCheck.some(
-        check => check.id === control.id && check.totalFail && check.totalFail > 0
-      );
-    }
-    return true;
-  });
 }
