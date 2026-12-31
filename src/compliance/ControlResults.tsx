@@ -13,32 +13,23 @@ import { RoutingPath } from '../index';
 import { configauditreportClass } from '../model';
 import { ConfigAuditReport } from '../types/ConfigAuditReport';
 import { ConfigAuditReportReportChecks } from '../types/ConfigAuditReportReportChecks';
+import { normalizeCheckID } from './checkID';
 
 export function ControlResults() {
   const [controlID] = getURLSegments(-1);
 
   const result = useReportList<ConfigAuditReport>(configauditreportClass, 'namespaced');
 
-  // ControlID format is AVD-KSV-0001
-  const controlNumber = parseInt(controlID.split('-')[2]);
-  const controlCategory = controlID.split('-')[1];
+  const wantedID = normalizeCheckID(controlID);
+  const matchesControl = (check: ConfigAuditReportReportChecks) =>
+    normalizeCheckID(check.checkID) === wantedID;
 
+  // Reports can include passed checks, depending on the operator configuration.
   const resourceList = result.reports.filter(r =>
-    r.report.checks.some(check => {
-      if (check.checkID.startsWith(controlCategory)) {
-        const nr = check.checkID.replace(controlCategory, '');
-        return parseInt(nr) === controlNumber;
-      }
-    })
+    r.report.checks?.some(check => matchesControl(check) && !check.success)
   );
-
-  let firstCheck: ConfigAuditReportReportChecks | undefined;
-  if (resourceList?.length > 0 && resourceList[0].report.checks) {
-    firstCheck = resourceList[0].report.checks.find(check => {
-      const nr = check.checkID.replace(controlCategory, '');
-      return parseInt(nr) === controlNumber;
-    });
-  }
+  // Any report with this check can describe it, also when no resource fails it.
+  const firstCheck = result.reports.flatMap(r => r.report.checks ?? []).find(matchesControl);
 
   return (
     <>
