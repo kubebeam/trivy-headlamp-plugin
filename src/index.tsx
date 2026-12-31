@@ -1,4 +1,7 @@
 import { registerRoute, registerSidebarEntry } from '@kinvolk/headlamp-plugin/lib';
+import { registerWorkloadSecurity } from './workload/WorkloadSecurity';
+
+registerWorkloadSecurity();
 
 export namespace RoutingPath {
   export const TrivyVulnerabilityReportDetails = '/trivy/vulnerabilities/:namespace/:name';
