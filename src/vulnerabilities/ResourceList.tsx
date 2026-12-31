@@ -1,6 +1,3 @@
-/* 
-  Show workload configuration scans. This view is part of the main Vulnerabilities page.  
-*/
 import {
   DateLabel,
   Link as HeadlampLink,
@@ -10,121 +7,136 @@ import {
 import { Box, Stack, Tooltip } from '@mui/material';
 import { makeNamespaceLink } from '../common/NamespaceLink';
 import { RoutingPath } from '../index';
-import { VulnerabilityReport } from '../types/VulnerabilityReport';
-import { getImage } from './util';
+import type { Scan } from './findings';
+import { clusterScope, imageIdentitiesByLabel, severityCounts } from './findings';
 
-export default function ResourceView(props: { vulnerabilityReports: VulnerabilityReport[] }) {
-  const { vulnerabilityReports } = props;
+const severityColors = {
+  Critical: 'purple',
+  High: 'red',
+  Medium: 'orange',
+  Low: 'yellow',
+} as const;
 
+type DisplaySeverity = keyof typeof severityColors;
+
+export function SeverityBoxes({
+  counts,
+  idsBySeverity,
+}: {
+  counts?: Record<DisplaySeverity, number>;
+  idsBySeverity?: ReadonlyMap<string, string[]>;
+}) {
+  return (
+    <Stack direction="row" spacing={1}>
+      {(Object.keys(severityColors) as DisplaySeverity[]).map(severity => {
+        const ids = idsBySeverity?.get(severity) ?? [];
+        const count = counts?.[severity] ?? ids.length;
+        return (
+          <Tooltip
+            key={severity}
+            title={
+              ids.length ? (
+                <>
+                  <div style={{ fontSize: 'smaller' }}>{severity}</div>
+                  <br />
+                  <Stack spacing={1} sx={{ whiteSpace: 'normal', textAlign: 'left' }}>
+                    {ids.map(id => (
+                      <div key={id}>{id}</div>
+                    ))}
+                  </Stack>
+                </>
+              ) : (
+                severity
+              )
+            }
+          >
+            <Box
+              aria-label={`${count} ${severity}`}
+              sx={{
+                borderLeft: 2,
+                borderTop: 1,
+                borderRight: 1,
+                borderBottom: 1,
+                borderColor: `gray gray gray ${severityColors[severity]}`,
+                textAlign: 'center',
+                width: 25,
+              }}
+            >
+              {count}
+            </Box>
+          </Tooltip>
+        );
+      })}
+    </Stack>
+  );
+}
+
+export function ReportLink({ scan, label = scan.reportName }: { scan: Scan; label?: string }) {
+  return (
+    <HeadlampLink
+      routeName={RoutingPath.TrivyVulnerabilityReportDetails}
+      params={{ name: scan.reportName, namespace: scan.namespace ?? '-' }}
+    >
+      {label}
+    </HeadlampLink>
+  );
+}
+
+export function SBOMLink({ scan }: { scan: Scan }) {
+  return scan.sbomName ? (
+    <HeadlampLink
+      routeName={RoutingPath.SbomReportDetail}
+      aria-label={`SBOM for ${scan.reportName}`}
+      params={{ name: scan.sbomName, namespace: scan.namespace ?? '-' }}
+    >
+      SBOM
+    </HeadlampLink>
+  ) : null;
+}
+
+export default function ResourceView({ scans }: { scans: Scan[] }) {
+  const labels = imageIdentitiesByLabel(scans, scan => scan.resourceImage);
   return (
     <SectionBox sx={{ pt: 1 }}>
       <HeadlampTable
-        data={vulnerabilityReports}
+        data={scans}
         columns={[
           {
             header: 'Name',
-            Cell: ({ cell }: any) => (
-              <HeadlampLink
-                routeName={RoutingPath.TrivyVulnerabilityReportDetails}
-                params={{
-                  name: cell.row.original.metadata.name,
-                  namespace: cell.row.original.metadata.namespace ?? '-',
-                }}
-              >
-                {cell.getValue()}
-              </HeadlampLink>
-            ),
-            accessorFn: (r: VulnerabilityReport) =>
-              r.metadata.labels['trivy-operator.resource.name'],
+            accessorKey: 'resourceName',
+            Cell: ({ row }) => <ReportLink scan={row.original} label={row.original.resourceName} />,
             gridTemplate: 'auto',
           },
-          {
-            header: 'Container',
-            accessorFn: (r: VulnerabilityReport) =>
-              r.metadata.labels['trivy-operator.container.name'],
-            gridTemplate: 'auto',
-          },
-          {
-            header: 'Kind',
-            accessorFn: (r: VulnerabilityReport) =>
-              r.metadata.labels['trivy-operator.resource.kind'],
-            gridTemplate: 'min-content',
-          },
+          { header: 'Container', accessorKey: 'container', gridTemplate: 'auto' },
+          { header: 'Kind', accessorKey: 'kind', gridTemplate: 'min-content' },
           {
             header: 'Namespace',
-            accessorFn: (r: VulnerabilityReport) => r.metadata.namespace,
-            Cell: ({ cell }: any) => makeNamespaceLink(cell.getValue()),
+            accessorFn: (scan: Scan) => scan.namespace ?? clusterScope,
+            Cell: ({ row }) =>
+              row.original.namespace ? makeNamespaceLink(row.original.namespace) : clusterScope,
             gridTemplate: 'auto',
           },
           {
             header: 'Image',
-            accessorFn: (r: VulnerabilityReport) => getImage(r),
+            accessorFn: (scan: Scan) =>
+              labels.get(scan.resourceImage)?.size > 1 ? scan.image.label : scan.resourceImage,
           },
           {
             header: 'CVE',
-            accessorFn: (r: VulnerabilityReport) => resultStack(r),
+            accessorFn: (scan: Scan) => <SeverityBoxes counts={severityCounts(scan.findings)} />,
           },
           {
             header: 'Age',
-            accessorFn: (r: VulnerabilityReport) => (
-              <DateLabel date={r.metadata.creationTimestamp ?? ''} />
-            ),
+            accessorFn: (scan: Scan) => <DateLabel date={scan.createdAt} />,
             gridTemplate: 'min-content',
           },
           {
             header: 'SBOM',
-            Cell: ({ row }: any) => (
-              <HeadlampLink
-                routeName={RoutingPath.SbomReportDetail}
-                params={{
-                  name: row.original.metadata.namespace
-                    ? row.original.metadata.name
-                    : row.original.metadata.labels['trivy-operator.resource.name'],
-                  namespace: row.original.metadata.namespace ?? '-',
-                }}
-              >
-                SBOM
-              </HeadlampLink>
-            ),
+            Cell: ({ row }) => <SBOMLink scan={row.original} />,
             gridTemplate: 'min-content',
           },
         ]}
       />
     </SectionBox>
-  );
-}
-
-function resultStack(vulnerabilityReport: VulnerabilityReport) {
-  function box(color: string, severity: string) {
-    const count = vulnerabilityReport.report.vulnerabilities.filter(
-      v => v.severity.toUpperCase() === severity.toUpperCase()
-    ).length;
-
-    return (
-      <Box
-        sx={{
-          borderLeft: 2,
-          borderTop: 1,
-          borderRight: 1,
-          borderBottom: 1,
-          borderColor: `gray gray gray ${color}`,
-          textAlign: 'center',
-          width: 25,
-        }}
-      >
-        <Tooltip title={severity}>
-          <Box>{count}</Box>
-        </Tooltip>
-      </Box>
-    );
-  }
-
-  return (
-    <Stack direction="row" spacing={1}>
-      {box('purple', 'Critical')}
-      {box('red', 'High')}
-      {box('orange', 'Medium')}
-      {box('yellow', 'Low')}
-    </Stack>
   );
 }
